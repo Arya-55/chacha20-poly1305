@@ -1,7 +1,7 @@
 /*
- * Dummy file to start a Chisel project.
+ * Hardware Accelerator for Poly1305 Message Authentication Code (MAC)
  *
- * Author: Martin Schoeberl (martin@jopdesign.com)
+ * Author: TBD
  * 
  */
 
@@ -10,7 +10,7 @@ package empty
 import chisel3._
 // import chisel3.util._
 
-class Add extends Module {
+class Poly extends Module {
   val io = IO(new Bundle {
     val a = Input(UInt(8.W))
     val b = Input(UInt(8.W))
@@ -23,7 +23,7 @@ class Add extends Module {
   io.c := reg
 }
 
-object AddMain extends App {
-  println("Generating the adder hardware")
-  emitVerilog(new Add(), Array("--target-dir", "generated"))
+object PolyMain extends App {
+  println("Generating the poly1305 hardware")
+  emitVerilog(new Poly(), Array("--target-dir", "generated"))
 }
