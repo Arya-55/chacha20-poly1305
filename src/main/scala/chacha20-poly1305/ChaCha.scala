@@ -64,13 +64,76 @@ class QuarterRound extends Module {
 }
 
 
-
-class ChaCha extends Module {
+// One ChaChaBlock can handle up to 64 Bytes of plaintext
+class ChaChaBlock(block_num: Int) extends Module {
   val io = IO(new Bundle {
+    val keyLoad = Flipped(Decoupled(UInt(32.W)))  // separate RoCC instruction later, needed once in the beginning
+    val keyReset = Input(Bool)                    // separate RoCC instruction later
+    val nonce = Input(UInt(96.W))
+    //val counter = Input(UInt(32.W))
+    // TODO: Define how to handle 64 Byte output
+    val keystream = Decoupled(UInt(32.W))
+  })
+
+  // Loading Nonce and Counter into Registers
+  val nonce = Reg(Vec(3, UInt(32.W)))
+  nonce(0) := io.nonce(95,64)
+  nonce(1) := io.nonce(63,32)
+  nonce(2) := io.nonce(31,0)
+  val counter = Reg(UInt(32.W))
+  counter := block_num.U                          // hardcoded upon block creation
+
+  // Structure to load the key
+  val key = Reg(Vec(8, UInt(32.W)))
+  val keyIndex = RegInit(0.U(3.W))  // represent indices 0-7
+  val keyLoadDone = RegInit(false.B)
+
+  when(io.keyReset) {
+    // Reset values to enable key reconfiguration at runtime
+    keyIndex := 0.U
+    keyLoadDone := false.B
+  } otherwise {
+    io.keyLoad.ready := !keyLoadDone
+
+    when(io.keyLoad.fire) {               // ready && valid
+      key(keyIndex) := io.keyLoad.bits    // save current value at input
+
+      when(keyIndex === 7.U) {
+        keyLoadDone := true.B
+      } otherwise {
+        keyIndex := keyIndex + 1.U
+      }
+    }
+  }
+
+  val chaChaState = Reg(Vec(16, UInt(32.W)))
+
+
+  // TODO: Configurable with regard to counter value => hardcoded value, same as the 4 nothing up my sleeve numbers
+  // TODO: Configurable with regard to parallelism
+  // TODO: Implement Key Load in 64-bit (32? Little Endian?) chunks together with load enable mode (one instruction), 
+  //       ready-valid-handshake, only ready when enable signal?
+  // TODO: keystream output with ready-valid-handshakes?
+  // TODO: How do I ensure that each Blocks runs after each other , backpressure only works if you can assign ready and valid accodringly
+
+}
+
+
+
+class ChaCha(block_count: Int) extends Module {
+  val io = IO(new Bundle {
+    val keyLoad = Flipped(Decoupled(UInt(32.W)))  // pass through to all generated ChaChaBlocks
+    val keyReset = Input(Bool)                    // pass through to all generated ChaChaBlocks
     val a = Input(UInt(32.W))
     val b = Input(UInt(32.W))
     val c = Output(UInt(32.W))
   })
+
+  // TODO: Configurable with regard to how many ChaChaBlocks you wanna use => Defines Counter Values
+  // TODO: Configurable with regard to parallelism
+
+  // block_num starts with 1, since 0 is reserved for the Poly1305 One-Time-Key
+
 
   val reg = RegInit(0.U(8.W))
   reg := io.a + io.b
