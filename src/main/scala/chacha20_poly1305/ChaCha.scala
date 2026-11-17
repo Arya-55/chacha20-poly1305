@@ -63,14 +63,18 @@ class QuarterRound extends Module {
   io.d_out := d_4
 }
 
+class EncryptionBundle extends Bundle {
+  val nonce = UInt(96.W)
+  val counter = UInt(32.W)
+}
 
 // One ChaChaBlock can handle up to 64 Bytes of plaintext
-class ChaChaBlock(block_num: Int) extends Module {
+class ChaChaBlock extends Module {
   val io = IO(new Bundle {
     val keyLoad = Flipped(Decoupled(UInt(32.W)))      // separate RoCC instruction later, needed once in the beginning
     val keyReset = Input(Bool())                      // separate RoCC instruction later, resets cryptographic state at any time 
-    val nonce = Flipped(Decoupled(UInt(96.W)))        
-    val keystream = Decoupled(UInt(32.W))
+    val encryptInput = Flipped(Decoupled(new EncryptionBundle)) // Runtime inputs       
+    val keyStream = Decoupled(UInt(32.W))             // Outputs
     val busy = Output(Bool())
   })
 
@@ -81,9 +85,6 @@ class ChaChaBlock(block_num: Int) extends Module {
     "h79622d32".U(32.W),
     "h6b206574".U(32.W)
   )
-
-  // Fixed Counter value per ChaChaBlock, hardcoded upon block creation
-  val counter = block_num.U(32.W)
 
   // Key-Management
   val key = RegInit(VecInit(Seq.fill(8)(0.U(32.W))))  // 256 bits
@@ -99,9 +100,11 @@ class ChaChaBlock(block_num: Int) extends Module {
   // Index for output streaming
   val outputIndex = RegInit(0.U(4.W))
 
-  // Runtime ChaCha state and initial nonce storage
+  // Runtime ChaCha state and initial nonce and counter storage
   val chaChaState = Reg(Vec(16, UInt(32.W)))
   val nonceReg = RegInit(VecInit(Seq.fill(3)(0.U(32.W))))
+  val counterReg = RegInit(0.U(32.W))
+
 
   // 4 Parallel QuarterRound Modules to compute a full round at once
   val qr1 = Module(new QuarterRound)
@@ -135,17 +138,17 @@ class ChaChaBlock(block_num: Int) extends Module {
   // When no key is loaded and the component is in Init state, advertise io.keyLoad.ready, io.nonce.fire sets off key initilisation
   io.keyLoad.ready := (state === State.Init) && !keyLoadDone && !io.keyReset
 
-  // When a key is loaded and the component is in Idle state, advertise io.nonce.ready, io.nonce.fire sets off the encryption
-  io.nonce.ready := (state === State.Idle) && keyLoadDone && !io.keyReset  
-  
+  // When a key is loaded and the component is in Idle state, advertise readiness for nonce and counter
+  io.encryptInput.ready := (state === State.Idle) && keyLoadDone && !io.keyReset  
+
   // Component states busy during active encryption
   io.busy := (state === State.Mix) ||
              (state === State.Add) ||
              (state === State.Output)
 
   // Initialising outputs of component
-  io.keystream.valid := false.B
-  io.keystream.bits := 0.U
+  io.keyStream.valid := false.B
+  io.keyStream.bits := 0.U
 
   when(io.keyReset) {
     // Reset key management values and clear cryptographic state 
@@ -155,6 +158,7 @@ class ChaChaBlock(block_num: Int) extends Module {
     key := VecInit(Seq.fill(8)(0.U(32.W)))
     chaChaState := VecInit(Seq.fill(16)(0.U(32.W)))
     nonceReg := VecInit(Seq.fill(3)(0.U(32.W)))
+    counterReg := 0.U
     roundIndex := 0.U
     outputIndex := 0.U
     state := State.Init
@@ -172,27 +176,31 @@ class ChaChaBlock(block_num: Int) extends Module {
             keyIndex := keyIndex + 1.U
           }
         }
+        // TODO: What happens when key loading incomplete?
       }
       is(State.Idle) {
         // Wait for nonce input, upon input initialize values and change to Mix state
         roundIndex := 0.U
         outputIndex := 0.U
 
-        when(io.nonce.fire) {
+        when(io.encryptInput.fire) {
           // Loading nonce as state variable
-          nonceReg(0) := io.nonce.bits(95,64)
-          nonceReg(1) := io.nonce.bits(63,32)
-          nonceReg(2) := io.nonce.bits(31,0)
+          nonceReg(0) := io.encryptInput.bits.nonce(95,64)
+          nonceReg(1) := io.encryptInput.bits.nonce(63,32)
+          nonceReg(2) := io.encryptInput.bits.nonce(31,0)
+
+          // Loading counter as state variable => Incrementing the counter correctly is handled externally!
+          counterReg := io.encryptInput.bits.counter
 
           // Starting encryption with initialization of ChaCha state
           chaChaState := VecInit(
             constants.toSeq ++
             key.toSeq ++
-            Seq(counter) ++
+            Seq(io.encryptInput.bits.counter) ++
             Seq(
-              io.nonce.bits(95,64),
-              io.nonce.bits(63,32),
-              io.nonce.bits(31,0)
+              io.encryptInput.bits.nonce(95,64),
+              io.encryptInput.bits.nonce(63,32),
+              io.encryptInput.bits.nonce(31,0)
             )
           )
 
@@ -296,7 +304,7 @@ class ChaChaBlock(block_num: Int) extends Module {
           chaChaState(4 + i) := key(i) +% chaChaState(4 + i)
         }
 
-        chaChaState(12) := counter +% chaChaState(12)
+        chaChaState(12) := counterReg +% chaChaState(12)
 
         for (i <- 0 until 3) {
           chaChaState(13 + i) := nonceReg(i) +% chaChaState(13 + i)
@@ -306,11 +314,11 @@ class ChaChaBlock(block_num: Int) extends Module {
         state := State.Output
       }
       is(State.Output) {
-        // Stream out final ChaCha-Keystream via ready-valid handshakes
-        io.keystream.valid := true.B
-        io.keystream.bits := chaChaState(outputIndex)
+        // Stream out final ChaCha-keyStream via ready-valid handshakes
+        io.keyStream.valid := true.B
+        io.keyStream.bits := chaChaState(outputIndex)
 
-        when(io.keystream.fire) {
+        when(io.keyStream.fire) {
           when(outputIndex === 15.U) {
             state := State.Idle   
           }.otherwise {
@@ -323,30 +331,44 @@ class ChaChaBlock(block_num: Int) extends Module {
   // TODO: Configurable with regard to parallelism
 }
 
-
-
-class ChaCha(block_count: Int) extends Module {
+class ChaChaTop extends Module {
   val io = IO(new Bundle {
-    val keyLoad = Flipped(Decoupled(UInt(32.W)))  // pass through to all generated ChaChaBlocks
-    val keyReset = Input(Bool())                    // pass through to all generated ChaChaBlocks
-    val a = Input(UInt(32.W))
-    val b = Input(UInt(32.W))
-    val c = Output(UInt(32.W))
+    val keyLoad = Flipped(Decoupled(UInt(32.W)))    // pass through to all ChaChaBlocks
+    val keyReset = Input(Bool())
+    val encryptInput = Flipped(Decoupled(new EncryptionBundle)) // Runtime inputs    
+    val plaintext = Flipped(Decoupled(UInt(32.W)))  // Stream through when chachaBlock is done mixing
+    val ciphertext = Decoupled(UInt(32.W))
+    val busy = Output(Bool())
   })
 
-  // TODO: Configurable with regard to how many ChaChaBlocks you wanna use => Defines Counter Values
-  // TODO: Configurable with regard to parallelism
+  val ccblock = Module(new ChaChaBlock())  // block_num starts with 1, since 0 is reserved for the Poly1305 One-Time-Key
+  ccblock.io.keyLoad <> io.keyLoad
+  ccblock.io.keyReset := io.keyReset
+  ccblock.io.encryptInput <> io.encryptInput
+  io.busy := ccblock.io.busy
 
-  // TODO: This need overall enable signal based on which stuff gets valid
+  // default assigments
+  io.plaintext.ready := false.B
+  ccblock.io.keyStream.ready := false.B
+  io.ciphertext.valid := false.B
+  io.ciphertext.bits := 0.U
 
-  // block_num starts with 1, since 0 is reserved for the Poly1305 One-Time-Key
+  // Guard against accidental invalid state
+  when(!io.keyReset) {
+    // we can accept keyStream data when we have valid plaintext and our output is ready to take data 
+    ccblock.io.keyStream.ready := io.plaintext.valid && io.ciphertext.ready
+    
+    // our output is valid when our keystream is valid and our plaintext is valid
+    io.ciphertext.valid := ccblock.io.keyStream.valid && io.plaintext.valid
 
+    // our plaintext input is ready when our keystream is valid and our output is ready
+    io.plaintext.ready :=  ccblock.io.keyStream.valid && io.ciphertext.ready
 
-  val reg = RegInit(0.U(8.W))
-  reg := io.a + io.b
-
-  io.c := reg
+    io.ciphertext.bits := io.plaintext.bits ^ ccblock.io.keyStream.bits
+  }
+  // TODO: Configurable with regard to number of ChaChaBlocks
 }
+
 
 object QuarterRoundMain extends App {
   println("Generating the chacha20 quarter round hardware")
@@ -355,10 +377,10 @@ object QuarterRoundMain extends App {
 
 object ChaChaBlockMain extends App {
   println("Generating the chacha20 block hardware")
-  emitVerilog(new ChaChaBlock(1), Array("--target-dir", "generated"))
+  emitVerilog(new ChaChaBlock(), Array("--target-dir", "generated"))
 }
 
-//object ChaChaMain extends App {
-//  println("Generating the chacha20 hardware")
-//  emitVerilog(new ChaCha(), Array("--target-dir", "generated"))
-//}
+object ChaChaTopMain extends App {
+  println("Generating the chacha20 TOP hardware")
+  emitVerilog(new ChaChaTop(), Array("--target-dir", "generated"))
+}
