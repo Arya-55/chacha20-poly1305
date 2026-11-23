@@ -331,42 +331,62 @@ class ChaChaBlock extends Module {
   // TODO: Configurable with regard to parallelism
 }
 
-class ChaChaTop extends Module {
+
+class ChaChaTop(blockNum: Int = 1) extends Module {
   val io = IO(new Bundle {
-    val keyLoad = Flipped(Decoupled(UInt(32.W)))    // pass through to all ChaChaBlocks
+    val keyLoad = Flipped(Decoupled(UInt(32.W)))                    // pass through to all ChaChaBlocks
     val keyReset = Input(Bool())
-    val encryptInput = Flipped(Decoupled(new EncryptionBundle)) // Runtime inputs    
-    val plaintext = Flipped(Decoupled(UInt(32.W)))  // Stream through when chachaBlock is done mixing
-    val ciphertext = Decoupled(UInt(32.W))
+    val encryptInput = Flipped(Decoupled(new EncryptionBundle))     // Runtime inputs    
+    val plaintext = Vec(blockNum, Flipped(Decoupled(UInt(32.W))))   // Stream through when chachaBlock is done mixing
+    val ciphertext = Vec(blockNum, Decoupled(UInt(32.W)))
     val busy = Output(Bool())
   })
 
-  val ccblock = Module(new ChaChaBlock())  // block_num starts with 1, since 0 is reserved for the Poly1305 One-Time-Key
-  ccblock.io.keyLoad <> io.keyLoad
-  ccblock.io.keyReset := io.keyReset
-  ccblock.io.encryptInput <> io.encryptInput
-  io.busy := ccblock.io.busy
+  require(blockNum > 0, "At least one ChaCha Block required")
 
-  // default assigments
-  io.plaintext.ready := false.B
-  ccblock.io.keyStream.ready := false.B
-  io.ciphertext.valid := false.B
-  io.ciphertext.bits := 0.U
+  // generate as many chacha blocks as requested by the parameter, each with their own input and output
+  val ccblocks = Seq.fill(blockNum)(Module(new ChaChaBlock()))
+  io.busy := ccblocks.map(_.io.busy).reduce(_ || _)                       // indicate busy if at least one block is busy
 
-  // Guard against accidental invalid state
-  when(!io.keyReset) {
-    // we can accept keyStream data when we have valid plaintext and our output is ready to take data 
-    ccblock.io.keyStream.ready := io.plaintext.valid && io.ciphertext.ready
-    
-    // our output is valid when our keystream is valid and our plaintext is valid
-    io.ciphertext.valid := ccblock.io.keyStream.valid && io.plaintext.valid
+  // indicate ready if all blocks are ready
+  val allKeyReady = ccblocks.map(_.io.keyLoad.ready).reduce(_ && _)
+  io.keyLoad.ready := allKeyReady
+  val allEncryptReady = ccblocks.map(_.io.encryptInput.ready).reduce(_ && _)
+  io.encryptInput.ready := allEncryptReady 
 
-    // our plaintext input is ready when our keystream is valid and our output is ready
-    io.plaintext.ready :=  ccblock.io.keyStream.valid && io.ciphertext.ready
+  for (i <- 0 until blockNum) {
+    // connect to the remainder of the key mechanism
+    ccblocks(i).io.keyLoad.valid := io.keyLoad.valid && allKeyReady   // guard against blocks independently handshaking 
+    ccblocks(i).io.keyLoad.bits := io.keyLoad.bits
+    ccblocks(i).io.keyReset := io.keyReset
 
-    io.ciphertext.bits := io.plaintext.bits ^ ccblock.io.keyStream.bits
+    // Assigning the handshakes for the shared inputs (nonce, counter)
+    ccblocks(i).io.encryptInput.valid := io.encryptInput.valid  && allEncryptReady // guard against blocks independently handshaking
+    ccblocks(i).io.encryptInput.bits.nonce := io.encryptInput.bits.nonce
+    // automatically increment the counter for the included blocks 
+    // -> RoCC instruction only gives first counter value
+    ccblocks(i).io.encryptInput.bits.counter := io.encryptInput.bits.counter + i.U
+
+    // default assigments
+    io.plaintext(i).ready := false.B
+    ccblocks(i).io.keyStream.ready := false.B
+    io.ciphertext(i).valid := false.B
+    io.ciphertext(i).bits := 0.U
+
+    // Guard against accidental invalid state
+    when(!io.keyReset) {
+      // we can accept keyStream data when we have valid plaintext and our output is ready to take data 
+      ccblocks(i).io.keyStream.ready := io.plaintext(i).valid && io.ciphertext(i).ready
+      
+      // our output is valid when our keystream is valid and our plaintext is valid
+      io.ciphertext(i).valid := ccblocks(i).io.keyStream.valid && io.plaintext(i).valid
+
+      // our plaintext input is ready when our keystream is valid and our output is ready
+      io.plaintext(i).ready :=  ccblocks(i).io.keyStream.valid && io.ciphertext(i).ready
+
+      io.ciphertext(i).bits := io.plaintext(i).bits ^ ccblocks(i).io.keyStream.bits
+    }
   }
-  // TODO: Configurable with regard to number of ChaChaBlocks
 }
 
 
@@ -380,7 +400,17 @@ object ChaChaBlockMain extends App {
   emitVerilog(new ChaChaBlock(), Array("--target-dir", "generated"))
 }
 
-object ChaChaTopMain extends App {
+object ChaChaTopDefaultMain extends App {
   println("Generating the chacha20 TOP hardware")
   emitVerilog(new ChaChaTop(), Array("--target-dir", "generated"))
+}
+
+object ChaChaTop2Main extends App {
+  println("Generating the chacha20 TOP hardware")
+  emitVerilog(new ChaChaTop(2), Array("--target-dir", "generated"))
+}
+
+object ChaCha5TopMain extends App {
+  println("Generating the chacha20 TOP hardware")
+  emitVerilog(new ChaChaTop(5), Array("--target-dir", "generated"))
 }
