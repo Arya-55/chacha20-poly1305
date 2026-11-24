@@ -574,7 +574,7 @@ object QuarterRoundMain extends App {
 }
 
 object ChaChaBlockMain extends App {
-  println("Generating the chacha20 block hardware")
+  println("Generating the chacha20 block hardware with default latency (medium)")
   emitVerilog(new ChaChaBlock(), Array("--target-dir", "generated"))
 }
 
