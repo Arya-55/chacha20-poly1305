@@ -63,13 +63,23 @@ class QuarterRound extends Module {
   io.d_out := d_4
 }
 
+
 class EncryptionBundle extends Bundle {
   val nonce = UInt(96.W)
   val counter = UInt(32.W)
 }
 
+
+sealed trait Latency
+object Latency {
+  case object Low extends Latency
+  case object Medium extends Latency
+  case object High extends Latency
+}
+
+
 // One ChaChaBlock can handle up to 64 Bytes of plaintext
-class ChaChaBlock extends Module {
+class ChaChaBlock(latency: Latency = Latency.Medium) extends Module {
   val io = IO(new Bundle {
     val keyLoad = Flipped(Decoupled(UInt(32.W)))      // separate RoCC instruction later, needed once in the beginning
     val keyReset = Input(Bool())                      // separate RoCC instruction later, resets cryptographic state at any time 
@@ -91,11 +101,17 @@ class ChaChaBlock extends Module {
   val keyIndex = RegInit(0.U(3.W))                    // represent indices 0-7
   val keyLoadDone = RegInit(false.B)
 
-  // TODO: depending on latency 10 double rounds, 20 single rounds, 80 quarter rounds
-  // I think the 10 double round version might not be feasible / stable... => I Try medium latency first
   // Round-Management
-  val roundCount = 20.U
-  val roundIndex = RegInit(0.U(5.W))
+  val roundCount = latency match {
+    case Latency.Low => 10.U
+    case Latency.Medium => 20.U
+    case Latency.High => 80.U
+  }
+  val roundIndex = latency match {
+    case Latency.Low => RegInit(0.U(4.W))
+    case Latency.Medium => RegInit(0.U(5.W))
+    case Latency.High => RegInit(0.U(7.W))
+  }
 
   // Index for output streaming
   val outputIndex = RegInit(0.U(4.W))
@@ -105,29 +121,25 @@ class ChaChaBlock extends Module {
   val nonceReg = RegInit(VecInit(Seq.fill(3)(0.U(32.W))))
   val counterReg = RegInit(0.U(32.W))
 
-
-  // 4 Parallel QuarterRound Modules to compute a full round at once
-  val qr1 = Module(new QuarterRound)
-  val qr2 = Module(new QuarterRound)
-  val qr3 = Module(new QuarterRound)
-  val qr4 = Module(new QuarterRound)
-  // Initilaising inputs of QuarterRound-Modules
-  qr1.io.a_in := 0.U
-  qr1.io.b_in := 0.U
-  qr1.io.c_in := 0.U
-  qr1.io.d_in := 0.U
-  qr2.io.a_in := 0.U
-  qr2.io.b_in := 0.U
-  qr2.io.c_in := 0.U
-  qr2.io.d_in := 0.U
-  qr3.io.a_in := 0.U
-  qr3.io.b_in := 0.U
-  qr3.io.c_in := 0.U
-  qr3.io.d_in := 0.U
-  qr4.io.a_in := 0.U
-  qr4.io.b_in := 0.U
-  qr4.io.c_in := 0.U
-  qr4.io.d_in := 0.U
+  // Generation of needed QuarterRound Modules
+  val qrModules = latency match {
+    case Latency.Low =>
+      // All 4 column rounds in parallel followed directly by all 4 diagonal rounds in parallel
+      Seq.fill(8)(Module(new QuarterRound))
+    case Latency.Medium =>
+      // 4 Quarter Round Modules in parallel to form one round
+      Seq.fill(4)(Module(new QuarterRound))
+    case Latency.High =>
+      // 1 Quarter Round Module running all quarter rounds sequentially 
+      Seq.fill(1)(Module(new QuarterRound))
+  }
+  // Initialising inputs of all QR modules
+  qrModules.foreach { qr =>
+    qr.io.a_in := 0.U
+    qr.io.b_in := 0.U
+    qr.io.c_in := 0.U
+    qr.io.d_in := 0.U
+  }
 
   // States of component
   object State extends ChiselEnum {
@@ -215,83 +227,250 @@ class ChaChaBlock extends Module {
           state := State.Add
         }.otherwise {
           roundIndex := roundIndex + 1.U
-          when(roundIndex(0) === 0.U) {
-            // Column mixing
-            // first col
-            qr1.io.a_in := chaChaState(0)
-            qr1.io.b_in := chaChaState(4)
-            qr1.io.c_in := chaChaState(8)
-            qr1.io.d_in := chaChaState(12)
-            chaChaState(0) := qr1.io.a_out
-            chaChaState(4) := qr1.io.b_out
-            chaChaState(8) := qr1.io.c_out
-            chaChaState(12) := qr1.io.d_out
-            // second col
-            qr2.io.a_in := chaChaState(1)
-            qr2.io.b_in := chaChaState(5)
-            qr2.io.c_in := chaChaState(9)
-            qr2.io.d_in := chaChaState(13)
-            chaChaState(1) := qr2.io.a_out
-            chaChaState(5) := qr2.io.b_out
-            chaChaState(9) := qr2.io.c_out
-            chaChaState(13) := qr2.io.d_out
-            // third col
-            qr3.io.a_in := chaChaState(2)
-            qr3.io.b_in := chaChaState(6)
-            qr3.io.c_in := chaChaState(10)
-            qr3.io.d_in := chaChaState(14)
-            chaChaState(2) := qr3.io.a_out
-            chaChaState(6) := qr3.io.b_out
-            chaChaState(10) := qr3.io.c_out
-            chaChaState(14) := qr3.io.d_out
-            // fourth col
-            qr4.io.a_in := chaChaState(3)
-            qr4.io.b_in := chaChaState(7)
-            qr4.io.c_in := chaChaState(11)
-            qr4.io.d_in := chaChaState(15)
-            chaChaState(3) := qr4.io.a_out
-            chaChaState(7) := qr4.io.b_out
-            chaChaState(11) := qr4.io.c_out
-            chaChaState(15) := qr4.io.d_out
-          }.otherwise {
-            // Diagonal mixing
-            // first diagonal
-            qr1.io.a_in := chaChaState(0)
-            qr1.io.b_in := chaChaState(5)
-            qr1.io.c_in := chaChaState(10)
-            qr1.io.d_in := chaChaState(15)
-            chaChaState(0) := qr1.io.a_out
-            chaChaState(5) := qr1.io.b_out
-            chaChaState(10) := qr1.io.c_out
-            chaChaState(15) := qr1.io.d_out
-            // second diagonal
-            qr2.io.a_in := chaChaState(1)
-            qr2.io.b_in := chaChaState(6)
-            qr2.io.c_in := chaChaState(11)
-            qr2.io.d_in := chaChaState(12)
-            chaChaState(1) := qr2.io.a_out
-            chaChaState(6) := qr2.io.b_out
-            chaChaState(11) := qr2.io.c_out
-            chaChaState(12) := qr2.io.d_out
-            // third diagonal
-            qr3.io.a_in := chaChaState(2)
-            qr3.io.b_in := chaChaState(7)
-            qr3.io.c_in := chaChaState(8)
-            qr3.io.d_in := chaChaState(13)
-            chaChaState(2) := qr3.io.a_out
-            chaChaState(7) := qr3.io.b_out
-            chaChaState(8) := qr3.io.c_out
-            chaChaState(13) := qr3.io.d_out
-            // fourth diagonal
-            qr4.io.a_in := chaChaState(3)
-            qr4.io.b_in := chaChaState(4)
-            qr4.io.c_in := chaChaState(9)
-            qr4.io.d_in := chaChaState(14)
-            chaChaState(3) := qr4.io.a_out
-            chaChaState(4) := qr4.io.b_out
-            chaChaState(9) := qr4.io.c_out
-            chaChaState(14) := qr4.io.d_out
-          }
+          latency match {
+            case Latency.Low =>
+              // Performing 10 double rounds, fully combinational => this might be unstable
+              // column inputs from state
+              // first col
+              qrModules(0).io.a_in := chaChaState(0)
+              qrModules(0).io.b_in := chaChaState(4)
+              qrModules(0).io.c_in := chaChaState(8)
+              qrModules(0).io.d_in := chaChaState(12)
+              // second col
+              qrModules(1).io.a_in := chaChaState(1)
+              qrModules(1).io.b_in := chaChaState(5)
+              qrModules(1).io.c_in := chaChaState(9)
+              qrModules(1).io.d_in := chaChaState(13)
+              // third col
+              qrModules(2).io.a_in := chaChaState(2)
+              qrModules(2).io.b_in := chaChaState(6)
+              qrModules(2).io.c_in := chaChaState(10)
+              qrModules(2).io.d_in := chaChaState(14)
+              // fourth col
+              qrModules(3).io.a_in := chaChaState(3)
+              qrModules(3).io.b_in := chaChaState(7)
+              qrModules(3).io.c_in := chaChaState(11)
+              qrModules(3).io.d_in := chaChaState(15)
+
+              // column outputs to diagonal inputs
+              // first diagonal
+              qrModules(4).io.a_in := qrModules(0).io.a_out
+              qrModules(4).io.b_in := qrModules(1).io.b_out
+              qrModules(4).io.c_in := qrModules(2).io.c_out
+              qrModules(4).io.d_in := qrModules(3).io.d_out 
+              // second diagonal
+              qrModules(5).io.a_in := qrModules(1).io.a_out
+              qrModules(5).io.b_in := qrModules(2).io.b_out
+              qrModules(5).io.c_in := qrModules(3).io.c_out
+              qrModules(5).io.d_in := qrModules(0).io.d_out
+              // third diagonal
+              qrModules(6).io.a_in := qrModules(2).io.a_out
+              qrModules(6).io.b_in := qrModules(3).io.b_out
+              qrModules(6).io.c_in := qrModules(0).io.c_out
+              qrModules(6).io.d_in := qrModules(1).io.d_out
+              // fourth diagonal
+              qrModules(7).io.a_in := qrModules(3).io.a_out
+              qrModules(7).io.b_in := qrModules(0).io.b_out
+              qrModules(7).io.c_in := qrModules(1).io.c_out
+              qrModules(7).io.d_in := qrModules(2).io.d_out              
+
+              // diagonal outputs to state
+              // first diagonal
+              chaChaState(0) := qrModules(4).io.a_out
+              chaChaState(5) := qrModules(4).io.b_out
+              chaChaState(10) := qrModules(4).io.c_out
+              chaChaState(15) := qrModules(4).io.d_out
+              // second diagonal
+              chaChaState(1) := qrModules(5).io.a_out
+              chaChaState(6) := qrModules(5).io.b_out
+              chaChaState(11) := qrModules(5).io.c_out
+              chaChaState(12) := qrModules(5).io.d_out
+              // third diagonal
+              chaChaState(2) := qrModules(6).io.a_out
+              chaChaState(7) := qrModules(6).io.b_out
+              chaChaState(8) := qrModules(6).io.c_out
+              chaChaState(13) := qrModules(6).io.d_out
+              // fourth diagonal
+              chaChaState(3) := qrModules(7).io.a_out
+              chaChaState(4) := qrModules(7).io.b_out
+              chaChaState(9) := qrModules(7).io.c_out
+              chaChaState(14) := qrModules(7).io.d_out
+
+            case Latency.Medium =>
+              // Switching between column and diagonal rounds, 20 rounds in total
+              when(roundIndex(0) === 0.U) {
+                // Column mixing
+                // first col
+                qrModules(0).io.a_in := chaChaState(0)
+                qrModules(0).io.b_in := chaChaState(4)
+                qrModules(0).io.c_in := chaChaState(8)
+                qrModules(0).io.d_in := chaChaState(12)
+                chaChaState(0) := qrModules(0).io.a_out
+                chaChaState(4) := qrModules(0).io.b_out
+                chaChaState(8) := qrModules(0).io.c_out
+                chaChaState(12) := qrModules(0).io.d_out
+                // second col
+                qrModules(1).io.a_in := chaChaState(1)
+                qrModules(1).io.b_in := chaChaState(5)
+                qrModules(1).io.c_in := chaChaState(9)
+                qrModules(1).io.d_in := chaChaState(13)
+                chaChaState(1) := qrModules(1).io.a_out
+                chaChaState(5) := qrModules(1).io.b_out
+                chaChaState(9) := qrModules(1).io.c_out
+                chaChaState(13) := qrModules(1).io.d_out
+                // third col
+                qrModules(2).io.a_in := chaChaState(2)
+                qrModules(2).io.b_in := chaChaState(6)
+                qrModules(2).io.c_in := chaChaState(10)
+                qrModules(2).io.d_in := chaChaState(14)
+                chaChaState(2) := qrModules(2).io.a_out
+                chaChaState(6) := qrModules(2).io.b_out
+                chaChaState(10) := qrModules(2).io.c_out
+                chaChaState(14) := qrModules(2).io.d_out
+                // fourth col
+                qrModules(3).io.a_in := chaChaState(3)
+                qrModules(3).io.b_in := chaChaState(7)
+                qrModules(3).io.c_in := chaChaState(11)
+                qrModules(3).io.d_in := chaChaState(15)
+                chaChaState(3) := qrModules(3).io.a_out
+                chaChaState(7) := qrModules(3).io.b_out
+                chaChaState(11) := qrModules(3).io.c_out
+                chaChaState(15) := qrModules(3).io.d_out
+              }.otherwise {
+                // Diagonal mixing
+                // first diagonal
+                qrModules(0).io.a_in := chaChaState(0)
+                qrModules(0).io.b_in := chaChaState(5)
+                qrModules(0).io.c_in := chaChaState(10)
+                qrModules(0).io.d_in := chaChaState(15)
+                chaChaState(0) := qrModules(0).io.a_out
+                chaChaState(5) := qrModules(0).io.b_out
+                chaChaState(10) := qrModules(0).io.c_out
+                chaChaState(15) := qrModules(0).io.d_out
+                // second diagonal
+                qrModules(1).io.a_in := chaChaState(1)
+                qrModules(1).io.b_in := chaChaState(6)
+                qrModules(1).io.c_in := chaChaState(11)
+                qrModules(1).io.d_in := chaChaState(12)
+                chaChaState(1) := qrModules(1).io.a_out
+                chaChaState(6) := qrModules(1).io.b_out
+                chaChaState(11) := qrModules(1).io.c_out
+                chaChaState(12) := qrModules(1).io.d_out
+                // third diagonal
+                qrModules(2).io.a_in := chaChaState(2)
+                qrModules(2).io.b_in := chaChaState(7)
+                qrModules(2).io.c_in := chaChaState(8)
+                qrModules(2).io.d_in := chaChaState(13)
+                chaChaState(2) := qrModules(2).io.a_out
+                chaChaState(7) := qrModules(2).io.b_out
+                chaChaState(8) := qrModules(2).io.c_out
+                chaChaState(13) := qrModules(2).io.d_out
+                // fourth diagonal
+                qrModules(3).io.a_in := chaChaState(3)
+                qrModules(3).io.b_in := chaChaState(4)
+                qrModules(3).io.c_in := chaChaState(9)
+                qrModules(3).io.d_in := chaChaState(14)
+                chaChaState(3) := qrModules(3).io.a_out
+                chaChaState(4) := qrModules(3).io.b_out
+                chaChaState(9) := qrModules(3).io.c_out
+                chaChaState(14) := qrModules(3).io.d_out
+              }
+
+            case Latency.High =>
+              // Performing one Quarter Round per clock cycle, 80 total
+              val idx = roundIndex % 8.U
+
+              switch(idx) {
+                is (0.U) {
+                  // first col
+                  qrModules(0).io.a_in := chaChaState(0)
+                  qrModules(0).io.b_in := chaChaState(4)
+                  qrModules(0).io.c_in := chaChaState(8)
+                  qrModules(0).io.d_in := chaChaState(12)
+                  chaChaState(0) := qrModules(0).io.a_out
+                  chaChaState(4) := qrModules(0).io.b_out
+                  chaChaState(8) := qrModules(0).io.c_out
+                  chaChaState(12) := qrModules(0).io.d_out
+                }
+                is (1.U) {
+                  // second col
+                  qrModules(0).io.a_in := chaChaState(1)
+                  qrModules(0).io.b_in := chaChaState(5)
+                  qrModules(0).io.c_in := chaChaState(9)
+                  qrModules(0).io.d_in := chaChaState(13)
+                  chaChaState(1) := qrModules(0).io.a_out
+                  chaChaState(5) := qrModules(0).io.b_out
+                  chaChaState(9) := qrModules(0).io.c_out
+                  chaChaState(13) := qrModules(0).io.d_out
+                }
+                is (2.U) {
+                  // third col
+                  qrModules(0).io.a_in := chaChaState(2)
+                  qrModules(0).io.b_in := chaChaState(6)
+                  qrModules(0).io.c_in := chaChaState(10)
+                  qrModules(0).io.d_in := chaChaState(14)
+                  chaChaState(2) := qrModules(0).io.a_out
+                  chaChaState(6) := qrModules(0).io.b_out
+                  chaChaState(10) := qrModules(0).io.c_out
+                  chaChaState(14) := qrModules(0).io.d_out
+                }
+                is (3.U) {
+                  // fourth col
+                  qrModules(0).io.a_in := chaChaState(3)
+                  qrModules(0).io.b_in := chaChaState(7)
+                  qrModules(0).io.c_in := chaChaState(11)
+                  qrModules(0).io.d_in := chaChaState(15)
+                  chaChaState(3) := qrModules(0).io.a_out
+                  chaChaState(7) := qrModules(0).io.b_out
+                  chaChaState(11) := qrModules(0).io.c_out
+                  chaChaState(15) := qrModules(0).io.d_out
+                }
+                is (4.U) {
+                  // first diagonal
+                  qrModules(0).io.a_in := chaChaState(0)
+                  qrModules(0).io.b_in := chaChaState(5)
+                  qrModules(0).io.c_in := chaChaState(10)
+                  qrModules(0).io.d_in := chaChaState(15)
+                  chaChaState(0) := qrModules(0).io.a_out
+                  chaChaState(5) := qrModules(0).io.b_out
+                  chaChaState(10) := qrModules(0).io.c_out
+                  chaChaState(15) := qrModules(0).io.d_out
+                }
+                is (5.U) {
+                  // second diagonal
+                  qrModules(0).io.a_in := chaChaState(1)
+                  qrModules(0).io.b_in := chaChaState(6)
+                  qrModules(0).io.c_in := chaChaState(11)
+                  qrModules(0).io.d_in := chaChaState(12)
+                  chaChaState(1) := qrModules(0).io.a_out
+                  chaChaState(6) := qrModules(0).io.b_out
+                  chaChaState(11) := qrModules(0).io.c_out
+                  chaChaState(12) := qrModules(0).io.d_out
+                }
+                is (6.U) {
+                  // third diagonal
+                  qrModules(0).io.a_in := chaChaState(2)
+                  qrModules(0).io.b_in := chaChaState(7)
+                  qrModules(0).io.c_in := chaChaState(8)
+                  qrModules(0).io.d_in := chaChaState(13)
+                  chaChaState(2) := qrModules(0).io.a_out
+                  chaChaState(7) := qrModules(0).io.b_out
+                  chaChaState(8) := qrModules(0).io.c_out
+                  chaChaState(13) := qrModules(0).io.d_out
+                }
+                is (7.U) {
+                  // fourth diagonal
+                  qrModules(0).io.a_in := chaChaState(3)
+                  qrModules(0).io.b_in := chaChaState(4)
+                  qrModules(0).io.c_in := chaChaState(9)
+                  qrModules(0).io.d_in := chaChaState(14)
+                  chaChaState(3) := qrModules(0).io.a_out
+                  chaChaState(4) := qrModules(0).io.b_out
+                  chaChaState(9) := qrModules(0).io.c_out
+                  chaChaState(14) := qrModules(0).io.d_out
+                }
+              }
+          } 
         }
       }
       is(State.Add) {
@@ -328,11 +507,10 @@ class ChaChaBlock extends Module {
       }
     }
   }
-  // TODO: Configurable with regard to parallelism
 }
 
 
-class ChaChaTop(blockNum: Int = 1) extends Module {
+class ChaChaTop(blockNum: Int = 1, latency: Latency = Latency.Medium) extends Module {
   val io = IO(new Bundle {
     val keyLoad = Flipped(Decoupled(UInt(32.W)))                    // pass through to all ChaChaBlocks
     val keyReset = Input(Bool())
@@ -345,7 +523,7 @@ class ChaChaTop(blockNum: Int = 1) extends Module {
   require(blockNum > 0, "At least one ChaCha Block required")
 
   // generate as many chacha blocks as requested by the parameter, each with their own input and output
-  val ccblocks = Seq.fill(blockNum)(Module(new ChaChaBlock()))
+  val ccblocks = Seq.fill(blockNum)(Module(new ChaChaBlock(latency)))
   io.busy := ccblocks.map(_.io.busy).reduce(_ || _)                       // indicate busy if at least one block is busy
 
   // indicate ready if all blocks are ready
@@ -401,16 +579,16 @@ object ChaChaBlockMain extends App {
 }
 
 object ChaChaTopDefaultMain extends App {
-  println("Generating the chacha20 TOP hardware")
+  println("Generating the chacha20 TOP hardware with 1 medium latency block")
   emitVerilog(new ChaChaTop(), Array("--target-dir", "generated"))
 }
 
 object ChaChaTop2Main extends App {
-  println("Generating the chacha20 TOP hardware")
-  emitVerilog(new ChaChaTop(2), Array("--target-dir", "generated"))
+  println("Generating the chacha20 TOP hardware with 2 high latency blocks")
+  emitVerilog(new ChaChaTop(2, Latency.High), Array("--target-dir", "generated"))
 }
 
 object ChaCha5TopMain extends App {
-  println("Generating the chacha20 TOP hardware")
-  emitVerilog(new ChaChaTop(5), Array("--target-dir", "generated"))
+  println("Generating the chacha20 TOP hardware with 5 low latency blocks")
+  emitVerilog(new ChaChaTop(5, Latency.Low), Array("--target-dir", "generated"))
 }
