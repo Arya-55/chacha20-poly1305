@@ -1,281 +1,325 @@
 
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
-// Rotate left 
-uint32_t rotate_left(uint32_t value, int bits)
+#define MAX_PLAINTEXT_LEN 10000
+
+/* =====================================================
+   CONVERT HEX STRING TO BYTE ARRAY
+   ===================================================== */
+
+void hex_to_bytes(char *hex, uint8_t *bytes, int len)
 {
-    uint32_t result;
-
-    result = (value << bits) | (value >> (32 - bits));
-
-    return result;
+    for(int i = 0; i < len; i++)
+    {
+        sscanf(hex + (2 * i), "%2hhx", &bytes[i]);
+    }
 }
 
-// ChaCha20 Quarter Round
-void quarter_round(uint32_t *a, uint32_t *b,
-                   uint32_t *c, uint32_t *d)
+/* =====================================================
+   ROTATE LEFT
+   ===================================================== */
+
+uint32_t rotate_left(uint32_t value, int n)
 {
-    *a = *a + *b;
-    *d = *d ^ *a;
+    return (value << n) | (value >> (32 - n));
+}
+
+/* =====================================================
+   CHACHA20 QUARTER ROUND
+   ===================================================== */
+
+void quarter_round(
+    uint32_t *a,
+    uint32_t *b,
+    uint32_t *c,
+    uint32_t *d)
+{
+    *a += *b;
+    *d ^= *a;
     *d = rotate_left(*d, 16);
 
-    *c = *c + *d;
-    *b = *b ^ *c;
+    *c += *d;
+    *b ^= *c;
     *b = rotate_left(*b, 12);
 
-    *a = *a + *b;
-    *d = *d ^ *a;
+    *a += *b;
+    *d ^= *a;
     *d = rotate_left(*d, 8);
 
-    *c = *c + *d;
-    *b = *b ^ *c;
+    *c += *d;
+    *b ^= *c;
     *b = rotate_left(*b, 7);
 }
 
-// ChaCha20 Double Round
-void double_round(uint32_t state[16])
+/* =====================================================
+   CHACHA20 BLOCK FUNCTION
+   ===================================================== */
+
+void chacha20_block(
+    uint32_t output[16],
+    uint32_t key[8],
+    uint32_t counter,
+    uint32_t nonce[3])
 {
-    // Column rounds
-    quarter_round(&state[0], &state[4],
-                  &state[8], &state[12]);
+    uint32_t state[16];
 
-    quarter_round(&state[1], &state[5],
-                  &state[9], &state[13]);
-
-    quarter_round(&state[2], &state[6],
-                  &state[10], &state[14]);
-
-    quarter_round(&state[3], &state[7],
-                  &state[11], &state[15]);
-
-    // Diagonal rounds
-    quarter_round(&state[0], &state[5],
-                  &state[10], &state[15]);
-
-    quarter_round(&state[1], &state[6],
-                  &state[11], &state[12]);
-
-    quarter_round(&state[2], &state[7],
-                  &state[8], &state[13]);
-
-    quarter_round(&state[3], &state[4],
-                  &state[9], &state[14]);
-}
-
-// Perform 20 rounds
-void chacha20_rounds(uint32_t state[16])
-{
-    for (int i = 0; i < 10; i++)
-    {
-        double_round(state);
-    }
-}
-
-// Convert 4 bytes into one 32-bit word
-uint32_t load32_le(const uint8_t *bytes)
-{
-    return ((uint32_t)bytes[0]) |
-           ((uint32_t)bytes[1] << 8) |
-           ((uint32_t)bytes[2] << 16) |
-           ((uint32_t)bytes[3] << 24);
-}
-
-// Convert 32-byte key into 8 words
-void convert_key(uint8_t key_bytes[32], uint32_t key[8])
-{
-    for (int i = 0; i < 8; i++)
-    {
-        key[i] = load32_le(&key_bytes[i * 4]);
-    }
-}
-
-// Convert 12-byte nonce into 3 words
-void convert_nonce(uint8_t nonce_bytes[12], uint32_t nonce[3])
-{
-    for (int i = 0; i < 3; i++)
-    {
-        nonce[i] = load32_le(&nonce_bytes[i * 4]);
-    }
-}
-
-// Initialize ChaCha20 state
-void initialize_state(uint32_t state[16],
-                      uint32_t key[8],
-                      uint32_t counter,
-                      uint32_t nonce[3])
-{
-    // Fixed constants
+    /* Constants */
     state[0] = 0x61707865;
     state[1] = 0x3320646e;
     state[2] = 0x79622d32;
     state[3] = 0x6b206574;
 
-    // 8 key words
-    for (int i = 0; i < 8; i++)
+    /* Key */
+    for(int i = 0; i < 8; i++)
     {
         state[4 + i] = key[i];
     }
 
-    // Counter
+    /* Counter */
     state[12] = counter;
 
-    // 3 nonce words
-    for (int i = 0; i < 3; i++)
+    /* Nonce */
+    state[13] = nonce[0];
+    state[14] = nonce[1];
+    state[15] = nonce[2];
+
+    /* Copy initial state */
+    for(int i = 0; i < 16; i++)
     {
-        state[13 + i] = nonce[i];
+        output[i] = state[i];
+    }
+
+    /* 20 rounds = 10 double rounds */
+    for(int i = 0; i < 10; i++)
+    {
+        /* Column rounds */
+
+        quarter_round(
+            &output[0], &output[4],
+            &output[8], &output[12]);
+
+        quarter_round(
+            &output[1], &output[5],
+            &output[9], &output[13]);
+
+        quarter_round(
+            &output[2], &output[6],
+            &output[10], &output[14]);
+
+        quarter_round(
+            &output[3], &output[7],
+            &output[11], &output[15]);
+
+        /* Diagonal rounds */
+
+        quarter_round(
+            &output[0], &output[5],
+            &output[10], &output[15]);
+
+        quarter_round(
+            &output[1], &output[6],
+            &output[11], &output[12]);
+
+        quarter_round(
+            &output[2], &output[7],
+            &output[8], &output[13]);
+
+        quarter_round(
+            &output[3], &output[4],
+            &output[9], &output[14]);
+    }
+
+    /* Add original state */
+    for(int i = 0; i < 16; i++)
+    {
+        output[i] += state[i];
     }
 }
 
-// Convert one 32-bit word into 4 bytes
-void store32_le(uint8_t output[4], uint32_t value)
+/* =====================================================
+   CONVERT BLOCK WORDS INTO 64 BYTES
+   ===================================================== */
+
+void block_to_bytes(
+    uint32_t block[16],
+    uint8_t output[64])
 {
-    output[0] = value & 0xff;
-    output[1] = (value >> 8) & 0xff;
-    output[2] = (value >> 16) & 0xff;
-    output[3] = (value >> 24) & 0xff;
+    for(int i = 0; i < 16; i++)
+    {
+        output[4*i] =
+            (uint8_t)(block[i] & 0xFF);
+
+        output[4*i + 1] =
+            (uint8_t)((block[i] >> 8) & 0xFF);
+
+        output[4*i + 2] =
+            (uint8_t)((block[i] >> 16) & 0xFF);
+
+        output[4*i + 3] =
+            (uint8_t)((block[i] >> 24) & 0xFF);
+    }
 }
 
-// ChaCha20 Block Function
-void chacha20_block(uint32_t state[16], uint8_t output[64])
+/* =====================================================
+   ENCRYPT MESSAGE OF ANY LENGTH
+   ===================================================== */
+
+void encrypt_message(
+    uint8_t *plaintext,
+    uint8_t *ciphertext,
+    int length,
+    uint32_t key[8],
+    uint32_t counter,
+    uint32_t nonce[3])
 {
-    uint32_t working_state[16];
+    uint32_t block[16];
+    uint8_t keystream[64];
 
-    // Copy original state
-    for (int i = 0; i < 16; i++)
-    {
-        working_state[i] = state[i];
-    }
+    int offset = 0;
 
-    // Perform 20 rounds
-    chacha20_rounds(working_state);
+    while(offset < length)
+    {
+        /* Generate one 64-byte ChaCha20 block */
+        chacha20_block(block, key, counter, nonce);
 
-    // Add original state to working state
-    for (int i = 0; i < 16; i++)
-    {
-        working_state[i] = working_state[i] + state[i];
-    }
+        /* Convert words into bytes */
+        block_to_bytes(block, keystream);
 
-    // Convert 16 words into 64 output bytes
-    for (int i = 0; i < 16; i++)
-    {
-        store32_le(&output[i * 4], working_state[i]);
-    }
-}
-void chacha20_encrypt(uint8_t *plaintext,
-                     uint8_t *ciphertext,
-                     uint8_t *keystream,
-                     int length)
-{
-    for (int i = 0; i < length; i++)
-    {
-        ciphertext[i] = plaintext[i] ^ keystream[i];
+        int remaining = length - offset;
+
+        int bytes_to_process =
+            (remaining > 64) ? 64 : remaining;
+
+        /* XOR plaintext with keystream */
+        for(int i = 0; i < bytes_to_process; i++)
+        {
+            ciphertext[offset + i] =
+                plaintext[offset + i] ^ keystream[i];
+        }
+
+        offset += bytes_to_process;
+
+        /* Next block */
+        counter++;
     }
 }
+
+/* =====================================================
+   MAIN FUNCTION
+   ===================================================== */
 
 int main()
 {
-    uint8_t key_bytes[32];
-    uint8_t nonce_bytes[12];
+    FILE *fp;
 
-    uint32_t key[8];
-    uint32_t nonce[3];
-    uint32_t state[16];
+    char test_id[100];
+    char key_hex[65];
+    char nonce_hex[25];
 
-    uint32_t counter;
-    uint8_t keystream[64];
-    uint8_t ciphertext[64];
+    unsigned int counter;
 
-    char key_input[65];
-    char nonce_input[25];
-    char plaintext[65];
+    /* Open test vector file */
+    fp = fopen("test_vectors.txt", "r");
 
-    // Enter key
-    printf("Enter 64 hexadecimal characters for key: ");
-    if (scanf("%64s", key_input) != 1)
-        return 1;
-
-    // Enter nonce
-    printf("Enter 24 hexadecimal characters for nonce: ");
-    if (scanf("%24s", nonce_input) != 1)
-        return 1;
-
-    // Check key and nonce lengths
-    if (strlen(key_input) != 64 || strlen(nonce_input) != 24)
+    if(fp == NULL)
     {
-        printf("Invalid key or nonce length.\n");
+        printf("Cannot open test_vectors.txt\n");
         return 1;
     }
 
-    // Convert hexadecimal key into bytes
-    for (int i = 0; i < 32; i++)
+    /* Get plaintext */
+    char plaintext[MAX_PLAINTEXT_LEN];
+
+    printf("Enter Plaintext:\n");
+
+    if(fgets(plaintext, sizeof(plaintext), stdin) == NULL)
     {
-        if (sscanf(&key_input[i * 2], "%2hhx", &key_bytes[i]) != 1)
+        printf("Error reading plaintext\n");
+        fclose(fp);
+        return 1;
+    }
+
+    plaintext[strcspn(plaintext, "\n")] = '\0';
+
+    int plaintext_len = strlen(plaintext);
+
+    printf("\n=====================================\n");
+    printf("Running all ChaCha20 test vectors\n");
+    printf("=====================================\n");
+
+    /* Process all test vectors */
+    while(fscanf(fp,
+                 "%99[^,],%64[^,],%24[^,],%u\n",
+                 test_id,
+                 key_hex,
+                 nonce_hex,
+                 &counter) == 4)
+    {
+        uint8_t key_bytes[32];
+        uint8_t nonce_bytes[12];
+
+        uint32_t key[8];
+        uint32_t nonce[3];
+
+        uint8_t ciphertext[MAX_PLAINTEXT_LEN];
+
+        /* Convert hex strings to bytes */
+        hex_to_bytes(key_hex, key_bytes, 32);
+        hex_to_bytes(nonce_hex, nonce_bytes, 12);
+
+        /* Convert key bytes into 8 words */
+        for(int i = 0; i < 8; i++)
         {
-            printf("Invalid key input.\n");
-            return 1;
+            key[i] =
+                ((uint32_t)key_bytes[4*i]) |
+                ((uint32_t)key_bytes[4*i + 1] << 8) |
+                ((uint32_t)key_bytes[4*i + 2] << 16) |
+                ((uint32_t)key_bytes[4*i + 3] << 24);
         }
-    }
 
-    // Convert hexadecimal nonce into bytes
-    for (int i = 0; i < 12; i++)
-    {
-        if (sscanf(&nonce_input[i * 2], "%2hhx", &nonce_bytes[i]) != 1)
+        /* Convert nonce bytes into 3 words */
+        for(int i = 0; i < 3; i++)
         {
-            printf("Invalid nonce input.\n");
-            return 1;
+            nonce[i] =
+                ((uint32_t)nonce_bytes[4*i]) |
+                ((uint32_t)nonce_bytes[4*i + 1] << 8) |
+                ((uint32_t)nonce_bytes[4*i + 2] << 16) |
+                ((uint32_t)nonce_bytes[4*i + 3] << 24);
         }
+
+        /* Encrypt plaintext */
+        encrypt_message(
+            (uint8_t *)plaintext,
+            ciphertext,
+            plaintext_len,
+            key,
+            counter,
+            nonce
+        );
+
+        /* Display results */
+        printf("\n-------------------------------------\n");
+        printf("Test Case : %s\n", test_id);
+        printf("-------------------------------------\n");
+
+        printf("Ciphertext (HEX):\n");
+
+        for(int i = 0; i < plaintext_len; i++)
+        {
+            printf("%02X", ciphertext[i]);
+        }
+
+        printf("\n");
     }
 
-    // Convert key and nonce
-    convert_key(key_bytes, key);
-    convert_nonce(nonce_bytes, nonce);
+    fclose(fp);
 
-    // Enter counter
-    printf("Enter counter (decimal): ");
-    if (scanf("%u", &counter) != 1)
-        return 1;
-
-    // Initialize state
-    initialize_state(state, key, counter, nonce);
-
-    // Generate keystream
-    chacha20_block(state, keystream);
-
-    printf("\nChaCha20 keystream:\n");
-
-    for (int i = 0; i < 64; i++)
-    {
-        printf("%02x ", keystream[i]);
-
-        if ((i + 1) % 16 == 0)
-            printf("\n");
-    }
-
-    // Enter plaintext
-    printf("\nEnter plaintext (maximum 64 characters): ");
-
-    if (scanf(" %64[^\n]", plaintext) != 1)
-    {
-        printf("Invalid plaintext.\n");
-        return 1;
-    }
-
-    int length = strlen(plaintext);
-
-    // Encrypt plaintext
-    chacha20_encrypt(plaintext, ciphertext, keystream, length);
-
-    // Display ciphertext
-    printf("\nCiphertext:\n");
-
-    for (int i = 0; i < length; i++)
-    {
-        printf("%02x ", ciphertext[i]);
-    }
-
-    printf("\n");
+    printf("\n=====================================\n");
+    printf("All test vectors processed.\n");
+    printf("=====================================\n");
 
     return 0;
 }
