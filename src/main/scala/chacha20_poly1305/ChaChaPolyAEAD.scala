@@ -5,7 +5,7 @@
  * 
  */
 
-package empty
+package chacha20_poly1305
 
 // IMPORTANT DESIGN TODO: 
 // The RoCC-Integration needs to make sure that is doesn't stream in more than 64 B per ChaChaBlock (16 handshakes with 32 bit)
