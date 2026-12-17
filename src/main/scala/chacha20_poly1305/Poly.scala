@@ -47,62 +47,64 @@ class Poly extends Module {
   val keyIndex = RegInit(0.U(2.W))                    // represent indices 0-3 (for r and s)
   val rReady = RegInit(false.B)
   val sReady = RegInit(false.B)
-  io.keyLoad.ready := !rReady || !sReady
+  io.keyLoad.ready := !rReady || !sReady              // only advertise readiness when either key is unfinished
 
   // Block Management
   val blockBuf = RegInit(VecInit(Seq.fill(4)(0.U.asTypeOf(new StreamWord))))  // Shift Register as input buffer with zero-init StreamWords
   val wordCounter = RegInit(0.U(4.W))                                         // represent values 1 to 4
   val blockPending = RegInit(false.B)                                         // kicks of calculation
 
-  // we are ready to take in data as long as the bockBuf is not full
+  // we are ready to take in data as long as the bockBuf is not full and we are not in the output state
   io.messageStream.ready := !(state === State.Output) && (wordCounter < 4.U) && !blockPending
 
   // Calculation Management
   val acc = RegInit(0.U(130.W))               // mod (2 ^ 130) - 5
   val p = ((BigInt(1) << 130) - 5).U(130.W)   // predefined prime       // We might not need that with the modulo folding
 
-  switch(state) {
-    is(State.Kickoff) {                  
-      // Load and clamp r
-      when(io.keyLoad.fire && !rReady) {
-        active := true.B
+  // Key loading hardware
+  when(io.keyLoad.fire) {
+    active := true.B
 
-        when(keyIndex === 0.U) {
-          r(keyIndex) := io.keyLoad.bits & "h0fffffff".U
-        }.otherwise {
-          r(keyIndex) := io.keyLoad.bits & "h0ffffffc".U
-        }
-
-        when(keyIndex === 3.U) {
-          keyIndex := 0.U
-          rReady := true.B
-        }.otherwise {
-          keyIndex := keyIndex + 1.U
-        }
+    // Load and clamp r
+    when(!rReady) {
+      when(keyIndex === 0.U) {
+        r(keyIndex) := io.keyLoad.bits & "h0fffffff".U
+      }.otherwise {
+        r(keyIndex) := io.keyLoad.bits & "h0ffffffc".U
       }
 
+      when(keyIndex === 3.U) {
+        keyIndex := 0.U
+        rReady := true.B
+      }.otherwise {
+        keyIndex := keyIndex + 1.U
+      }
+    }.elsewhen(!sReady) {
       // Load s if r is done loading but we are not in the next state yet
-      when(io.keyLoad.fire && rReady && !sReady) {
-        s(keyIndex) := io.keyLoad.bits
+      s(keyIndex) := io.keyLoad.bits
 
-        when(keyIndex === 3.U) {
-          sReady := true.B
-        }.otherwise {
-          keyIndex := keyIndex + 1.U
-        }
+      when(keyIndex === 3.U) {
+        sReady := true.B
+      }.otherwise {
+        keyIndex := keyIndex + 1.U
       }
+    }
+  }
 
-      // Load first block
-      when(io.messageStream.fire && !blockPending) {
-        active := true.B
-        blockBuf(wordCounter) := io.messageStream.bits
-        wordCounter := wordCounter + 1.U
+  // Block loading hardware
+  when(io.messageStream.fire) {
+    active := true.B
+    blockBuf(wordCounter) := io.messageStream.bits
+    wordCounter := wordCounter + 1.U
 
-        when(wordCounter === 3.U || io.messageStream.bits.last) {
-          blockPending := true.B
-        }
-      }
+    when(wordCounter === 3.U || io.messageStream.bits.last) {
+      blockPending := true.B
+    }
+  }
 
+  // Control and calculation logic
+  switch(state) {
+    is(State.Kickoff) {
       // Start accumulation as soon as r is present and the first block is fully loaded
       when(rReady && blockPending) {
         state := State.Accumulate
@@ -110,27 +112,6 @@ class Poly extends Module {
 
     }
     is(State.Accumulate) {
-      // Load s while starting to accumulate
-      when(io.keyLoad.fire && !sReady) {
-        s(keyIndex) := io.keyLoad.bits
-
-        when(keyIndex === 3.U) {
-          sReady := true.B
-        }.otherwise {
-          keyIndex := keyIndex + 1.U
-        }
-      }
-
-      // Loading the next blocks
-      when(io.messageStream.fire && !blockPending) {
-        blockBuf(wordCounter) := io.messageStream.bits
-        wordCounter := wordCounter + 1.U
-
-        when(wordCounter === 3.U || io.messageStream.bits.last) {
-          blockPending := true.B
-        }
-      }
-
       // Processing blocks
       when(blockPending) {
         // copy r to be a 128 bit number
@@ -139,7 +120,7 @@ class Poly extends Module {
 
         // build 129 bit number for poly block
         var blockExpr: UInt = 0.U(129.W)
-        val totalValidBytes = blockBuf.map(_.validBytes.pad(5)).reduce(_ + _)
+        val totalValidBytes = blockBuf.map(_.validBytes.pad(5)).reduce(_ +& _)
         for (i <- 0 until 4) {
           val validBytes = blockBuf(i).validBytes
 
@@ -158,7 +139,17 @@ class Poly extends Module {
         }
 
         // Setting the 1-bit after the last valid byte
-        blockExpr = blockExpr | (1.U(129.W) << (totalValidBytes * 8.U)) 
+        val marker = Wire(UInt(129.W))
+        marker := 0.U
+        assert(totalValidBytes >= 1.U && totalValidBytes <= 16.U, "Invalid total number of valid bytes in block")
+
+        // There are only 16 options for this bit to be set (after each amount of totalValidBytes)
+        for(i <- 1 to 16) {
+          when(totalValidBytes === i.U) {
+            marker := (BigInt(1) << (i * 8)).U(129.W)
+          }
+        }
+        blockExpr = blockExpr | marker 
 
         val block = Wire(UInt(129.W))
         block := blockExpr
@@ -203,17 +194,6 @@ class Poly extends Module {
       }
     }
     is(State.Output) {
-      // Keep loading s in case accumulation was too quick / done after one block
-      when(io.keyLoad.fire && !sReady) {
-        s(keyIndex) := io.keyLoad.bits
-
-        when(keyIndex === 3.U) {
-          sReady := true.B
-        }.otherwise {
-          keyIndex := keyIndex + 1.U
-        }
-      }
-
       when(sReady) {
         val s128 = Cat(s(3), s(2), s(1), s(0))
         io.tag.bits := (acc +& s128)(127, 0)
