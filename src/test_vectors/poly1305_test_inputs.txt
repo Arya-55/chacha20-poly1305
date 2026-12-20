@@ -1,0 +1,163 @@
+============================================================
+Test ID: rfc8439
+Key: 85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b
+Message Length: 34
+Message: 43727970746f6772617068696320466f72756d2052657365617263682047726f7570
+Word Count: 9
+Message Word 1: 70797243 Valid Bytes: 4 Last: False
+Message Word 2: 72676f74 Valid Bytes: 4 Last: False
+Message Word 3: 69687061 Valid Bytes: 4 Last: False
+Message Word 4: 6f462063 Valid Bytes: 4 Last: False
+Message Word 5: 206d7572 Valid Bytes: 4 Last: False
+Message Word 6: 65736552 Valid Bytes: 4 Last: False
+Message Word 7: 68637261 Valid Bytes: 4 Last: False
+Message Word 8: 6f724720 Valid Bytes: 4 Last: False
+Message Word 9: 00007075 Valid Bytes: 2 Last: True
+
+============================================================
+Test ID: all_zeros
+Key: 0000000000000000000000000000000000000000000000000000000000000000
+Message Length: 16
+Message: 00000000000000000000000000000000
+Word Count: 4
+Message Word 1: 00000000 Valid Bytes: 4 Last: False
+Message Word 2: 00000000 Valid Bytes: 4 Last: False
+Message Word 3: 00000000 Valid Bytes: 4 Last: False
+Message Word 4: 00000000 Valid Bytes: 4 Last: True
+
+============================================================
+Test ID: boundary_1_bytes
+Key: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+Message Length: 1
+Message: 00
+Word Count: 1
+Message Word 1: 00000000 Valid Bytes: 1 Last: True
+
+============================================================
+Test ID: boundary_3_bytes
+Key: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+Message Length: 3
+Message: 000102
+Word Count: 1
+Message Word 1: 00020100 Valid Bytes: 3 Last: True
+
+============================================================
+Test ID: boundary_4_bytes
+Key: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+Message Length: 4
+Message: 00010203
+Word Count: 1
+Message Word 1: 03020100 Valid Bytes: 4 Last: True
+
+============================================================
+Test ID: boundary_5_bytes
+Key: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+Message Length: 5
+Message: 0001020304
+Word Count: 2
+Message Word 1: 03020100 Valid Bytes: 4 Last: False
+Message Word 2: 00000004 Valid Bytes: 1 Last: True
+
+============================================================
+Test ID: boundary_15_bytes
+Key: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+Message Length: 15
+Message: 000102030405060708090a0b0c0d0e
+Word Count: 4
+Message Word 1: 03020100 Valid Bytes: 4 Last: False
+Message Word 2: 07060504 Valid Bytes: 4 Last: False
+Message Word 3: 0b0a0908 Valid Bytes: 4 Last: False
+Message Word 4: 000e0d0c Valid Bytes: 3 Last: True
+
+============================================================
+Test ID: boundary_16_bytes
+Key: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+Message Length: 16
+Message: 000102030405060708090a0b0c0d0e0f
+Word Count: 4
+Message Word 1: 03020100 Valid Bytes: 4 Last: False
+Message Word 2: 07060504 Valid Bytes: 4 Last: False
+Message Word 3: 0b0a0908 Valid Bytes: 4 Last: False
+Message Word 4: 0f0e0d0c Valid Bytes: 4 Last: True
+
+============================================================
+Test ID: boundary_17_bytes
+Key: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+Message Length: 17
+Message: 000102030405060708090a0b0c0d0e0f10
+Word Count: 5
+Message Word 1: 03020100 Valid Bytes: 4 Last: False
+Message Word 2: 07060504 Valid Bytes: 4 Last: False
+Message Word 3: 0b0a0908 Valid Bytes: 4 Last: False
+Message Word 4: 0f0e0d0c Valid Bytes: 4 Last: False
+Message Word 5: 00000010 Valid Bytes: 1 Last: True
+
+============================================================
+Test ID: boundary_31_bytes
+Key: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+Message Length: 31
+Message: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e
+Word Count: 8
+Message Word 1: 03020100 Valid Bytes: 4 Last: False
+Message Word 2: 07060504 Valid Bytes: 4 Last: False
+Message Word 3: 0b0a0908 Valid Bytes: 4 Last: False
+Message Word 4: 0f0e0d0c Valid Bytes: 4 Last: False
+Message Word 5: 13121110 Valid Bytes: 4 Last: False
+Message Word 6: 17161514 Valid Bytes: 4 Last: False
+Message Word 7: 1b1a1918 Valid Bytes: 4 Last: False
+Message Word 8: 001e1d1c Valid Bytes: 3 Last: True
+
+============================================================
+Test ID: boundary_32_bytes
+Key: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+Message Length: 32
+Message: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+Word Count: 8
+Message Word 1: 03020100 Valid Bytes: 4 Last: False
+Message Word 2: 07060504 Valid Bytes: 4 Last: False
+Message Word 3: 0b0a0908 Valid Bytes: 4 Last: False
+Message Word 4: 0f0e0d0c Valid Bytes: 4 Last: False
+Message Word 5: 13121110 Valid Bytes: 4 Last: False
+Message Word 6: 17161514 Valid Bytes: 4 Last: False
+Message Word 7: 1b1a1918 Valid Bytes: 4 Last: False
+Message Word 8: 1f1e1d1c Valid Bytes: 4 Last: True
+
+============================================================
+Test ID: boundary_33_bytes
+Key: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+Message Length: 33
+Message: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
+Word Count: 9
+Message Word 1: 03020100 Valid Bytes: 4 Last: False
+Message Word 2: 07060504 Valid Bytes: 4 Last: False
+Message Word 3: 0b0a0908 Valid Bytes: 4 Last: False
+Message Word 4: 0f0e0d0c Valid Bytes: 4 Last: False
+Message Word 5: 13121110 Valid Bytes: 4 Last: False
+Message Word 6: 17161514 Valid Bytes: 4 Last: False
+Message Word 7: 1b1a1918 Valid Bytes: 4 Last: False
+Message Word 8: 1f1e1d1c Valid Bytes: 4 Last: False
+Message Word 9: 00000020 Valid Bytes: 1 Last: True
+
+============================================================
+Test ID: boundary_64_bytes
+Key: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+Message Length: 64
+Message: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f
+Word Count: 16
+Message Word 1: 03020100 Valid Bytes: 4 Last: False
+Message Word 2: 07060504 Valid Bytes: 4 Last: False
+Message Word 3: 0b0a0908 Valid Bytes: 4 Last: False
+Message Word 4: 0f0e0d0c Valid Bytes: 4 Last: False
+Message Word 5: 13121110 Valid Bytes: 4 Last: False
+Message Word 6: 17161514 Valid Bytes: 4 Last: False
+Message Word 7: 1b1a1918 Valid Bytes: 4 Last: False
+Message Word 8: 1f1e1d1c Valid Bytes: 4 Last: False
+Message Word 9: 23222120 Valid Bytes: 4 Last: False
+Message Word 10: 27262524 Valid Bytes: 4 Last: False
+Message Word 11: 2b2a2928 Valid Bytes: 4 Last: False
+Message Word 12: 2f2e2d2c Valid Bytes: 4 Last: False
+Message Word 13: 33323130 Valid Bytes: 4 Last: False
+Message Word 14: 37363534 Valid Bytes: 4 Last: False
+Message Word 15: 3b3a3938 Valid Bytes: 4 Last: False
+Message Word 16: 3f3e3d3c Valid Bytes: 4 Last: True
+
